@@ -1,30 +1,72 @@
 name: Build APK
-on: workflow_dispatch
+
+on:
+  workflow_dispatch:
+
 jobs:
   apk:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - run: unzip -q last-signal.zip
-      - uses: actions/setup-node@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare last-signal folder
+        run: |
+          mkdir -p last-signal
+          if [ -f "last-signal.zip" ]; then
+            unzip -o -q last-signal.zip -d last-signal
+          elif [ -f "last-signal-stage-1.zip" ]; then
+            unzip -o -q last-signal-stage-1.zip -d last-signal
+          elif [ -f "last-signal-apk-ready.zip" ]; then
+            unzip -o -q last-signal-apk-ready.zip -d last-signal
+          elif [ -f "index.html" ]; then
+            cp -r index.html src assets last-signal/ 2>/dev/null || true
+          else
+            echo "Error: No zip file or index.html found in repository root."
+            ls -la
+            exit 1
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: 20
-      - uses: actions/setup-java@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
+
       - name: Build
         working-directory: last-signal
         run: |
-          npm install
-          npm run prep
-          npx cap add android
-          node scripts/setup-android.js
+          if [ ! -f "package.json" ]; then
+            npm init -y
+            npm install @capacitor/core @capacitor/android
+          else
+            npm install
+          fi
+
+          if node -e "const p=require('./package.json'); process.exit(p.scripts && p.scripts.prep ? 0 : 1)" 2>/dev/null; then
+            npm run prep
+          fi
+
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+
+          if [ -f "scripts/setup-android.js" ]; then
+            node scripts/setup-android.js
+          fi
+
           npx cap sync android
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
-      - uses: actions/upload-artifact@v4
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
         with:
           name: last-signal-apk
           path: last-signal/android/app/build/outputs/apk/debug/app-debug.apk
